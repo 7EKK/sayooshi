@@ -15,6 +15,10 @@ The same engine runs natively on each platform. The title screen is shown here o
 |---|---|
 | ![The game running on macOS](screenshots/macOS.png) | ![The game running on Windows](screenshots/windows.png) |
 
+## Android (experimental)
+
+An engine-only native Android APK is available as a build target on the Android port branch. See [Android build and storage instructions](android/README.md) for ARM64, SD-card game data and saves, and SDL3 controller support. No proprietary assets are bundled.
+
 ## Required input files
 
 The builder accepts only these two archives in specific. The checksums have to match.

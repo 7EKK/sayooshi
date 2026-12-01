@@ -16,6 +16,7 @@ static struct {
     uint64_t last_present_ns;
 #ifdef __ANDROID__
     SDL_JoystickID pointer_pad;
+    bool pointer_active;
     float pointer_x, pointer_y;
     uint64_t pointer_ms;
 #endif
@@ -112,6 +113,7 @@ static void gamepad_button(int button, bool down)
     case SDL_GAMEPAD_BUTTON_NORTH:      if (down) input_raw_wheel(1); break;
 #ifdef __ANDROID__
     case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
+        g_plat.pointer_active = true;
         input_raw_mouse((int)g_plat.pointer_x, (int)g_plat.pointer_y);
         input_raw_button(0, down); break;
     case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
@@ -162,6 +164,7 @@ static void mouse_event(SDL_Event *e)
     int gx = (int)SDL_floorf(x), gy = (int)SDL_floorf(y);
     input_raw_mouse(gx, gy);
 #ifdef __ANDROID__
+    g_plat.pointer_active = false;
     g_plat.pointer_x = SDL_clamp((float)gx, 0.0f, (float)(g_plat.w - 1));
     g_plat.pointer_y = SDL_clamp((float)gy, 0.0f, (float)(g_plat.h - 1));
 #endif
@@ -214,6 +217,7 @@ static void gamepad_event(const SDL_Event *e)
 #ifdef __ANDROID__
         if (g_plat.pointer_pad == e->gdevice.which) {
             g_plat.pointer_pad = 0;
+            g_plat.pointer_active = false;
             input_reset(); /* release any held synthetic keys or mouse buttons */
             int count = 0;
             SDL_JoystickID *ids = SDL_GetGamepads(&count);
@@ -252,6 +256,7 @@ static void gamepad_pointer(void)
     float dx = pointer_axis(SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX));
     float dy = pointer_axis(SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY));
     if (dx == 0.0f && dy == 0.0f) return;
+    g_plat.pointer_active = true;
     g_plat.pointer_x = SDL_clamp(g_plat.pointer_x + dx * 560.0f * dt, 0.0f, (float)(g_plat.w - 1));
     g_plat.pointer_y = SDL_clamp(g_plat.pointer_y + dy * 560.0f * dt, 0.0f, (float)(g_plat.h - 1));
     input_raw_mouse((int)g_plat.pointer_x, (int)g_plat.pointer_y);
@@ -309,6 +314,18 @@ void plat_present(const uint32_t *argb, int pitch_px)
     SDL_SetRenderDrawColor(g_plat.ren, 0, 0, 0, 255);
     SDL_RenderClear(g_plat.ren);
     SDL_RenderTexture(g_plat.ren, g_plat.tex, NULL, NULL);
+#ifdef __ANDROID__
+    /* A visible pointer even in the language selector, before the game cursor is initialized. */
+    if (g_plat.pointer_active && !g_plat.game_cursor) {
+        float x = g_plat.pointer_x, y = g_plat.pointer_y;
+        SDL_FRect outer = {x - 5, y - 5, 11, 11};
+        SDL_FRect inner = {x - 4, y - 4, 9, 9};
+        SDL_SetRenderDrawColor(g_plat.ren, 0, 0, 0, 255);
+        SDL_RenderRect(g_plat.ren, &outer);
+        SDL_SetRenderDrawColor(g_plat.ren, 255, 255, 255, 255);
+        SDL_RenderRect(g_plat.ren, &inner);
+    }
+#endif
     SDL_RenderPresent(g_plat.ren);
     if (!g_plat.vsync) {
         /* ~60 Hz pacing when vsync is unavailable. */
