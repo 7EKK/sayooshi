@@ -47,7 +47,9 @@ void plat_attach_console(bool open_new) { (void)open_new; }
 
 void plat_message_box(const char *title, const char *msg)
 {
-#if defined(__APPLE__)
+#if defined(__ANDROID__)
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title, msg, NULL);
+#elif defined(__APPLE__)
     if (!isatty(2)) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title, msg, NULL);   /* started from Finder */
 #else
     (void)title; (void)msg;

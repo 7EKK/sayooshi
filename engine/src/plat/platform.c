@@ -14,6 +14,11 @@ static struct {
     SDL_Renderer *ren;
     SDL_Texture *tex;
     uint64_t last_present_ns;
+#ifdef __ANDROID__
+    SDL_JoystickID pointer_pad;
+    float pointer_x, pointer_y;
+    uint64_t pointer_ms;
+#endif
 } g_plat = { .focus = true, .linear = true };
 
 bool plat_headless(void) { return g_plat.headless || !g_plat.win; }
@@ -37,6 +42,12 @@ bool plat_init(bool headless, int w, int h, int scale)
         return true;
     }
     SDL_SetHint(SDL_HINT_APP_NAME, "sayooshi");
+#ifdef __ANDROID__
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
+    SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
+    g_plat.pointer_x = g_plat.w * 0.5f;
+    g_plat.pointer_y = g_plat.h * 0.5f;
+#endif
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
         log_msg(LOG_ERR, "platform: SDL_Init(video): %s", SDL_GetError());
         return false;
@@ -99,12 +110,22 @@ static void gamepad_button(int button, bool down)
     case SDL_GAMEPAD_BUTTON_START:      input_raw_key(SDL_SCANCODE_ESCAPE, down); break;
     case SDL_GAMEPAD_BUTTON_WEST:       input_raw_key(SDL_SCANCODE_LCTRL, down); break;
     case SDL_GAMEPAD_BUTTON_NORTH:      if (down) input_raw_wheel(1); break;
+#ifdef __ANDROID__
+    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
+        input_raw_mouse((int)g_plat.pointer_x, (int)g_plat.pointer_y);
+        input_raw_button(0, down); break;
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
+        input_raw_button(1, down); break;
+#endif
     default: break;
     }
 }
 
 void plat_set_fullscreen(bool on)
 {
+#ifdef __ANDROID__
+    on = true; /* Android uses a landscape fullscreen surface, not a desktop window. */
+#endif
     g_plat.fullscreen = on;
     if (g_plat.win) SDL_SetWindowFullscreen(g_plat.win, on);
 }
@@ -140,6 +161,10 @@ static void mouse_event(SDL_Event *e)
     mouse_to_game(e, &x, &y);
     int gx = (int)SDL_floorf(x), gy = (int)SDL_floorf(y);
     input_raw_mouse(gx, gy);
+#ifdef __ANDROID__
+    g_plat.pointer_x = SDL_clamp((float)gx, 0.0f, (float)(g_plat.w - 1));
+    g_plat.pointer_y = SDL_clamp((float)gy, 0.0f, (float)(g_plat.h - 1));
+#endif
     sync_os_cursor(gx, gy);
     if (e->type == SDL_EVENT_MOUSE_MOTION) return;
     bool down = e->type == SDL_EVENT_MOUSE_BUTTON_DOWN;
@@ -160,6 +185,9 @@ static void key_event(const SDL_Event *e)
 {
     bool down = e->type == SDL_EVENT_KEY_DOWN;
     SDL_Scancode sc = e->key.scancode;
+#ifdef __ANDROID__
+    if (sc == SDL_SCANCODE_AC_BACK) sc = SDL_SCANCODE_ESCAPE;
+#endif
     /* Alt+Enter / F11: fullscreen toggle, not forwarded (§4 M5). */
     if (down && !e->key.repeat &&
         (sc == SDL_SCANCODE_F11 || (sc == SDL_SCANCODE_RETURN && (e->key.mod & SDL_KMOD_ALT)))) {
@@ -174,14 +202,61 @@ static void gamepad_event(const SDL_Event *e)
 {
     if (e->type == SDL_EVENT_GAMEPAD_ADDED) {
         if (!SDL_OpenGamepad(e->gdevice.which)) log_msg(LOG_WARN, "platform: cannot open gamepad: %s", SDL_GetError());
-        else log_msg(LOG_INFO, "platform: gamepad %s", SDL_GetGamepadNameForID(e->gdevice.which));
+        else {
+            log_msg(LOG_INFO, "platform: gamepad %s", SDL_GetGamepadNameForID(e->gdevice.which));
+#ifdef __ANDROID__
+            if (!g_plat.pointer_pad) g_plat.pointer_pad = e->gdevice.which;
+#endif
+        }
     } else if (e->type == SDL_EVENT_GAMEPAD_REMOVED) {
         SDL_Gamepad *g = SDL_GetGamepadFromID(e->gdevice.which);
         if (g) SDL_CloseGamepad(g);
+#ifdef __ANDROID__
+        if (g_plat.pointer_pad == e->gdevice.which) {
+            g_plat.pointer_pad = 0;
+            input_reset(); /* release any held synthetic keys or mouse buttons */
+            int count = 0;
+            SDL_JoystickID *ids = SDL_GetGamepads(&count);
+            for (int i = 0; ids && i < count; ++i) {
+                if (SDL_GetGamepadFromID(ids[i])) { g_plat.pointer_pad = ids[i]; break; }
+            }
+            SDL_free(ids);
+        }
+#endif
     } else {
+#ifdef __ANDROID__
+        if (g_plat.pointer_pad != e->gbutton.which) return;
+#endif
         gamepad_button(e->gbutton.button, e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN);
     }
 }
+
+#ifdef __ANDROID__
+static float pointer_axis(Sint16 axis)
+{
+    float value = axis / 32768.0f;
+    float magnitude = SDL_fabsf(value);
+    if (magnitude <= 0.18f) return 0.0f;
+    return SDL_copysignf((magnitude - 0.18f) / 0.82f, value);
+}
+
+static void gamepad_pointer(void)
+{
+    uint64_t now = SDL_GetTicks();
+    float dt = g_plat.pointer_ms ? (float)(now - g_plat.pointer_ms) / 1000.0f : 0.0f;
+    g_plat.pointer_ms = now;
+    if (dt > 0.05f) dt = 0.05f;
+    if (!g_plat.pointer_pad || !g_plat.focus) return;
+    SDL_Gamepad *pad = SDL_GetGamepadFromID(g_plat.pointer_pad);
+    if (!pad) return;
+    float dx = pointer_axis(SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX));
+    float dy = pointer_axis(SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY));
+    if (dx == 0.0f && dy == 0.0f) return;
+    g_plat.pointer_x = SDL_clamp(g_plat.pointer_x + dx * 560.0f * dt, 0.0f, (float)(g_plat.w - 1));
+    g_plat.pointer_y = SDL_clamp(g_plat.pointer_y + dy * 560.0f * dt, 0.0f, (float)(g_plat.h - 1));
+    input_raw_mouse((int)g_plat.pointer_x, (int)g_plat.pointer_y);
+}
+#endif
 
 static void window_event(SDL_Event *e)
 {
@@ -189,7 +264,12 @@ static void window_event(SDL_Event *e)
     case SDL_EVENT_QUIT:
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED: g_plat.quit = true; break;
     case SDL_EVENT_WINDOW_FOCUS_GAINED: g_plat.focus = true; break;
-    case SDL_EVENT_WINDOW_FOCUS_LOST: g_plat.focus = false; break;
+    case SDL_EVENT_WINDOW_FOCUS_LOST:
+        g_plat.focus = false;
+#ifdef __ANDROID__
+        input_reset();
+#endif
+        break;
     case SDL_EVENT_MOUSE_MOTION:
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP: mouse_event(e); break;
@@ -216,6 +296,9 @@ bool plat_pump(void)
         return !g_plat.quit;
     }
     while (SDL_PollEvent(&e)) window_event(&e);
+#ifdef __ANDROID__
+    gamepad_pointer();
+#endif
     return !g_plat.quit;
 }
 
