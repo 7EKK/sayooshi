@@ -17,6 +17,8 @@ static struct {
 #ifdef __ANDROID__
     SDL_JoystickID pointer_pad;
     bool pointer_active;
+    bool mouse_down[2], pad_mouse_down[2];
+    bool pad_buttons[SDL_GAMEPAD_BUTTON_COUNT];
     float pointer_x, pointer_y;
     uint64_t pointer_ms;
 #endif
@@ -96,6 +98,19 @@ void plat_set_title(const char *utf8)
     if (g_plat.win && utf8 && *utf8) SDL_SetWindowTitle(g_plat.win, utf8);
 }
 
+#ifdef __ANDROID__
+/* Touch/mouse and the virtual gamepad mouse can overlap. Releasing either
+ * source must not release the other source's held button. */
+static void android_mouse_button(int which, bool down, bool pad)
+{
+    bool was = g_plat.mouse_down[which] || g_plat.pad_mouse_down[which];
+    if (pad) g_plat.pad_mouse_down[which] = down;
+    else g_plat.mouse_down[which] = down;
+    bool held = g_plat.mouse_down[which] || g_plat.pad_mouse_down[which];
+    if (held != was) input_raw_button(which, held);
+}
+#endif
+
 /* Gamepad buttons drive the game through the keys it already understands: D-pad = arrow keys, A (south) = Enter
  * (decide), B (east) = Escape (cancel / system menu), Start = Escape, Y (north) = mouse-wheel up (backlog),
  * X (west) = Ctrl (skip while held). */
@@ -113,11 +128,13 @@ static void gamepad_button(int button, bool down)
     case SDL_GAMEPAD_BUTTON_NORTH:      if (down) input_raw_wheel(1); break;
 #ifdef __ANDROID__
     case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
-        g_plat.pointer_active = true;
-        input_raw_mouse((int)g_plat.pointer_x, (int)g_plat.pointer_y);
-        input_raw_button(0, down); break;
+        if (down) {
+            g_plat.pointer_active = true;
+            input_raw_mouse((int)g_plat.pointer_x, (int)g_plat.pointer_y);
+        }
+        android_mouse_button(0, down, true); break;
     case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
-        input_raw_button(1, down); break;
+        android_mouse_button(1, down, true); break;
 #endif
     default: break;
     }
@@ -172,8 +189,13 @@ static void mouse_event(SDL_Event *e)
     if (e->type == SDL_EVENT_MOUSE_MOTION) return;
     bool down = e->type == SDL_EVENT_MOUSE_BUTTON_DOWN;
     log_trace("INPUT", "plat button %d %s at %d %d", (int)e->button.button, down ? "down" : "up", gx, gy);
+#ifdef __ANDROID__
+    if (e->button.button == SDL_BUTTON_LEFT) android_mouse_button(0, down, false);
+    else if (e->button.button == SDL_BUTTON_RIGHT) android_mouse_button(1, down, false);
+#else
     if (e->button.button == SDL_BUTTON_LEFT) input_raw_button(0, down);
     else if (e->button.button == SDL_BUTTON_RIGHT) input_raw_button(1, down);
+#endif
 }
 
 static void wheel_event(const SDL_Event *e)
@@ -201,6 +223,22 @@ static void key_event(const SDL_Event *e)
     input_raw_key((int)sc, down);
 }
 
+#ifdef __ANDROID__
+/* The first enumerated device is not necessarily the handheld's controller.
+ * Switch on real input, not on touch, device enumeration or stick drift. */
+static void select_gamepad(SDL_JoystickID id)
+{
+    if (g_plat.pointer_pad == id) return;
+    for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; ++b) {
+        if (g_plat.pad_buttons[b]) gamepad_button(b, false);
+        g_plat.pad_buttons[b] = false;
+    }
+    g_plat.pointer_pad = id;
+    g_plat.pointer_ms = 0;
+    log_msg(LOG_INFO, "platform: active gamepad %u", (unsigned)id);
+}
+#endif
+
 static void gamepad_event(const SDL_Event *e)
 {
     if (e->type == SDL_EVENT_GAMEPAD_ADDED) {
@@ -208,7 +246,7 @@ static void gamepad_event(const SDL_Event *e)
         else {
             log_msg(LOG_INFO, "platform: gamepad %s", SDL_GetGamepadNameForID(e->gdevice.which));
 #ifdef __ANDROID__
-            if (!g_plat.pointer_pad) g_plat.pointer_pad = e->gdevice.which;
+            if (!g_plat.pointer_pad) select_gamepad(e->gdevice.which);
 #endif
         }
     } else if (e->type == SDL_EVENT_GAMEPAD_REMOVED) {
@@ -216,22 +254,35 @@ static void gamepad_event(const SDL_Event *e)
         if (g) SDL_CloseGamepad(g);
 #ifdef __ANDROID__
         if (g_plat.pointer_pad == e->gdevice.which) {
-            g_plat.pointer_pad = 0;
+            select_gamepad(0); /* release only this controller's synthetic inputs */
             g_plat.pointer_active = false;
-            input_reset(); /* release any held synthetic keys or mouse buttons */
             int count = 0;
             SDL_JoystickID *ids = SDL_GetGamepads(&count);
             for (int i = 0; ids && i < count; ++i) {
-                if (SDL_GetGamepadFromID(ids[i])) { g_plat.pointer_pad = ids[i]; break; }
+                if (SDL_GetGamepadFromID(ids[i])) { select_gamepad(ids[i]); break; }
             }
             SDL_free(ids);
         }
 #endif
     } else {
 #ifdef __ANDROID__
-        if (g_plat.pointer_pad != e->gbutton.which) return;
+        if (e->type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+            if ((e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX || e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY) &&
+                (e->gaxis.value > 8192 || e->gaxis.value < -8192))
+                select_gamepad(e->gaxis.which);
+            return;
+        }
+        int b = e->gbutton.button;
+        bool down = e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+        if (b >= SDL_GAMEPAD_BUTTON_COUNT) return;
+        if (down) select_gamepad(e->gbutton.which);
+        if (g_plat.pointer_pad != e->gbutton.which || g_plat.pad_buttons[b] == down) return;
+        g_plat.pad_buttons[b] = down;
+        gamepad_button(b, down);
+#else
+        if (e->type != SDL_EVENT_GAMEPAD_AXIS_MOTION)
+            gamepad_button(e->gbutton.button, e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN);
 #endif
-        gamepad_button(e->gbutton.button, e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN);
     }
 }
 
@@ -273,6 +324,8 @@ static void window_event(SDL_Event *e)
         g_plat.focus = false;
 #ifdef __ANDROID__
         input_reset();
+        for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; ++b) g_plat.pad_buttons[b] = false;
+        for (int b = 0; b < 2; ++b) g_plat.mouse_down[b] = g_plat.pad_mouse_down[b] = false;
 #endif
         break;
     case SDL_EVENT_MOUSE_MOTION:
@@ -285,7 +338,11 @@ static void window_event(SDL_Event *e)
     case SDL_EVENT_GAMEPAD_ADDED:
     case SDL_EVENT_GAMEPAD_REMOVED:
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-    case SDL_EVENT_GAMEPAD_BUTTON_UP: gamepad_event(e); break;
+    case SDL_EVENT_GAMEPAD_BUTTON_UP:
+#ifdef __ANDROID__
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+#endif
+        gamepad_event(e); break;
     default: break;
     }
 }

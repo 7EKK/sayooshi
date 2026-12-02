@@ -37,7 +37,7 @@ Android still controls APK placement and app-private metadata. On portable SD ca
 
 ## Controls
 
-The original SDL3 mappings are unchanged: A / south advances or confirms; B / east or Start opens/cancels the menu; X / west holds skip; Y / north opens backlog; D-pad navigates. On Android, left stick moves a virtual pointer; right shoulder clicks, left shoulder right-clicks. Touch uses SDL's touch-to-mouse events, Android Back maps to Escape. Xbox/PlayStation/generic SDL-mapped and Android handheld gamepads use SDL's normal Android controller driver. Pair or attach the controller through Android before launching.
+The original SDL3 mappings are unchanged: A / south advances or confirms; B / east or Start opens/cancels the menu; X / west holds skip; Y / north opens backlog; D-pad navigates. On Android, left stick moves a virtual pointer; right shoulder clicks, left shoulder right-clicks. Touch uses SDL's touch-to-mouse events, Android Back maps to Escape. Xbox/PlayStation/generic SDL-mapped and Android handheld gamepads use SDL's normal Android controller driver. Pair or attach the controller through Android before launching. Touch and gamepad input can be interleaved without selecting an input mode. Controller buttons and joystick motion are routed at the Activity level so Android touch focus cannot swallow them; the active controller follows real button or left-stick input. Test a tap followed immediately by A, B, D-pad and left-stick/shoulder input, including in the language selector and menus.
 
 ## Validation status
 
