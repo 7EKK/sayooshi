@@ -17,13 +17,13 @@ typedef struct { bool used; Rect r; int size; uint16_t t[EB_MAX]; int n, caret; 
 
 static EditBox g_eb[UI_EDITBOX_CNT];
 static int g_focus = -1;
-static bool g_text_input_on;
-
-/* SDL text input on the focused window (the first window if none has the keyboard). */
-static void text_input(bool on)
+/* SDL text input on the focused window (the first window if none has the keyboard).
+ * Editbox focus and SDL/IME visibility are different states: Android can hide
+ * its keyboard or stop SDL text input without changing the focused editbox.
+ * An explicit activation must call SDL_StartTextInput even if text input is
+ * still active: SDL 3.4 will show the screen keyboard if it is hidden. */
+static void text_input(bool on, bool activate)
 {
-    if (on == g_text_input_on) return;
-    g_text_input_on = on;
     if (!SDL_WasInit(SDL_INIT_VIDEO)) return;
     SDL_Window *w = SDL_GetKeyboardFocus();
     if (!w) {
@@ -33,8 +33,11 @@ static void text_input(bool on)
         SDL_free((void *)ws);                           /* SDL's memory */
     }
     if (!w) return;
-    if (on) (void)SDL_StartTextInput(w);                /* best effort: typing just does nothing on failure */
-    else (void)SDL_StopTextInput(w);
+    if (on) {
+        if (activate || !SDL_TextInputActive(w)) (void)SDL_StartTextInput(w);
+    } else if (SDL_TextInputActive(w) || SDL_ScreenKeyboardShown(w)) {
+        (void)SDL_StopTextInput(w);
+    }
 }
 
 static EditBox *eb(int id) { return id >= 0 && id < UI_EDITBOX_CNT && g_eb[id].used ? &g_eb[id] : NULL; }
@@ -53,7 +56,7 @@ void ui_editbox_destroy(int id)
 {
     if (id < 0 || id >= UI_EDITBOX_CNT) return;
     g_eb[id].used = false;
-    if (g_focus == id) { g_focus = -1; text_input(false); }
+    if (g_focus == id) { g_focus = -1; text_input(false, false); }
 }
 
 void ui_editbox_set_text(int id, const WStr *s)
@@ -81,8 +84,10 @@ bool ui_editbox_has_focus(void) { return eb(g_focus) != NULL; }
 void ui_editbox_set_focus(int id)
 {
     if (!eb(id)) return;
+    bool changed = g_focus != id;
     g_focus = id;
-    text_input(true);
+    /* Scripts may set the same focus repeatedly; don't undo a user's dismissal. */
+    if (changed) text_input(true, false);
 }
 
 static void insert_unit(EditBox *e, uint16_t c)
@@ -142,7 +147,10 @@ void ui_editbox_mouse(void)
     for (int i = 0; i < UI_EDITBOX_CNT; i++) {
         EditBox *e = eb(i);
         if (!e || !ui_in(e->r)) continue;
-        ui_editbox_set_focus(i);
+        g_focus = i;
+        /* Reopen on every deliberate click/tap, including the already focused
+         * field and a different field after the keyboard was dismissed. */
+        text_input(true, true);
         int x = input_mouse_x() - e->r.x0 - 2, w = 0;
         e->caret = 0;
         while (e->caret < e->n && w + ui_u16_w(&e->t[e->caret], 1, e->size) / 2 <= x)

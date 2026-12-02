@@ -286,6 +286,15 @@ static void test_editbox(void)
     input_raw_mouse(340, 210); click_raw(0); input_frame();
     input_raw_text("x"); input_frame();
     CHECK(ui_editbox_get_text(1, &out) && out.len == 1 && out.p[0] == 'x');
+    /* Re-activating the same box does not clear it or move focus away.
+     * The native keyboard visibility itself needs a real Android device. */
+    input_raw_mouse(470, 210); click_raw(0); input_frame();
+    input_raw_text("y"); input_frame();
+    CHECK(ui_editbox_get_text(1, &out) && out.len == 2 && out.p[0] == 'x' && out.p[1] == 'y');
+    CHECK(ui_editbox_has_focus());
+    /* Switching back preserves the other field's original text. */
+    input_raw_mouse(170, 210); click_raw(0); input_frame();
+    CHECK(ui_editbox_get_text(0, &out) && out.len == 128);
     ui_editbox_destroy(0);
     ui_editbox_destroy(1);
     CHECK(!ui_editbox_has_focus() && !ui_editbox_get_text(0, &out));

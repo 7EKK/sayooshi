@@ -39,6 +39,10 @@ Android still controls APK placement and app-private metadata. On portable SD ca
 
 The original SDL3 mappings are unchanged: A / south advances or confirms; B / east or Start opens/cancels the menu; X / west holds skip; Y / north opens backlog; D-pad navigates. On Android, left stick moves a virtual pointer; right shoulder clicks, left shoulder right-clicks. Touch uses SDL's touch-to-mouse events, Android Back maps to Escape. Xbox/PlayStation/generic SDL-mapped and Android handheld gamepads use SDL's normal Android controller driver. Pair or attach the controller through Android before launching. Touch and gamepad input can be interleaved without selecting an input mode. Controller buttons and joystick motion are routed at the Activity level so Android touch focus cannot swallow them; the active controller follows real button or left-stick input. Test a tap followed immediately by A, B, D-pad and left-stick/shoulder input, including in the language selector and menus.
 
+## Name entry / on-screen keyboard
+
+On Initial Start, tap either name field (or click it using the controller's virtual pointer and right shoulder) to open Android's keyboard. Dismissing the keyboard does not clear either field or permanently disable editing. Tap the same field or the other field to reopen the keyboard. Test repeated dismiss/reopen cycles with both fields, Back/keyboard-hide, text insertion and deletion, and then continuing the game.
+
 ## Validation status
 
 Experimental: the native build and gameplay must be checked on a real device. Test both game languages using the same desktop payload, confirm Settings is translated and English dialogue uses the EN face (look for "font: EN face" in logs), compare line breaks at the game's logical resolution, test touch including letterboxing, gamepad hotplug and analog cursor, audio, pause/resume, saving/loading, and access to a physical removable card. No full runtime validation or proprietary game assets are included in this branch.
