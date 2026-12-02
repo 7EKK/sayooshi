@@ -602,7 +602,8 @@ static int phase_language(App *a)
     (void)sav_config_read();             /* no config.sav: the defaults */
     if (a->o.lang) return APP_GO;
     LangId saved = lang_from_config(sav_config()->language);
-    LangId lang = saved != LANG_NONE && lang_available(saved) ? saved : h->headless ? LANG_JA : lang_default();
+    LangId lang = saved != LANG_NONE && lang_available(saved) ? saved :
+                  h->headless && lang_available(LANG_JA) ? LANG_JA : lang_default();
     if (lang_available_count() > 1 && (!h->headless || a->o.select_language)) {
         if (h->fullscreen) sav_config()->window_mode = 1;
         if (!open_window(a, h->scale > 0 ? h->scale : sav_config()->window_scale)) return 1;

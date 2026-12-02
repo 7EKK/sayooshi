@@ -15,11 +15,13 @@ The APK is android/app/build/outputs/apk/debug/app-debug.apk. Install it using a
 
 ## Prepare your own game data
 
-Use the original desktop build process, not an Android-specific conversion. With the original archives and normal dependencies available:
+**For exact desktop data parity, use the web builder's finished Windows Sayonara.exe directly.** Extract it from its ZIP and put it in the selected storage folder, or enter its absolute file path in the launcher. Android does not execute the Windows program: the native engine reads the appended SAYOPAK archive in place. This preserves the English patch's font, Scene.pck, Gameexe.dat and translated images byte for byte, without unpacking or duplicating the data. If both game.pak and Sayonara.exe are present, the directory picker prefers game.pak; select the EXE by its full path to override it.
+
+Alternatively, use the original desktop build process, not an Android-specific conversion. With the original archives and normal dependencies available:
 
     make payload JA_ZIP=/path/to/original.zip EN_ZIP=/path/to/english-patch.zip
 
-Copy build/payload/game.pak into the selected storage root. Alternatively run make data and copy build/data as data/, or put the original extracted GameData directory under the root. A standalone game.pak is recommended for an SD card (few filesystem lookups, unchanged English overlay). Do not copy the desktop EXE: it is not the Android application.
+Copy build/payload/game.pak into the selected storage root. Alternatively run make data and copy build/data as data/, or put the original extracted GameData directory under the root. A standalone game.pak is recommended for an SD card (few filesystem lookups, unchanged English overlay). The desktop EXE is only a data source; install the Android APK separately. Prefer the canonical bilingual archive over loose GameData. The known flat English v1.1 scene pack is recognized as English, but the patched Gameexe.dat and sayooshieng-Regular.ttf (at the root or under font/) must also be present for matching configuration and typography.
 
 ## Storage
 
@@ -29,7 +31,7 @@ Open the launcher once to create app-specific storage directories. Select the re
         game.pak
         saves/
 
-The serial is device-specific. The engine reads assets directly from the selected directory (no extraction into internal storage). Save slots, global data, settings, and backups go in saves/. You can also use data/ or GameData/ in place of game.pak. The launcher checks it can write the save directory before launching. Keep the SD card mounted while playing. App-specific storage is deleted on uninstall and may not be accessible from ordinary file managers; the shared folder avoids both problems. Back up saves before uninstalling or changing cards. No all-files access is necessary when using an app-specific directory.
+The serial is device-specific. The engine reads assets directly from the selected directory (no extraction into internal storage). Save slots, global data, settings, and backups go in saves/. You can also use the web-built Sayonara.exe, data/ or GameData/ in place of game.pak. The launcher checks it can write the save directory before launching. Keep the SD card mounted while playing. App-specific storage is deleted on uninstall and may not be accessible from ordinary file managers; the shared folder avoids both problems. Back up saves before uninstalling or changing cards. No all-files access is necessary when using an app-specific directory.
 
 Android still controls APK placement and app-private metadata. On portable SD cards, Android generally keeps installed native code and private preferences in internal storage; the manifest requests external installation when the OS supports it (usually adopted storage). This port does not require root, and does not force the APK itself onto a portable card.
 
@@ -39,4 +41,4 @@ The original SDL3 mappings are unchanged: A / south advances or confirms; B / ea
 
 ## Validation status
 
-Experimental: the native build and gameplay must be checked on a real device. Test both game languages, touch including letterboxing, gamepad hotplug and analog cursor, audio, pause/resume, saving/loading, and access to a physical removable card. No full runtime validation or proprietary game assets are included in this branch.
+Experimental: the native build and gameplay must be checked on a real device. Test both game languages using the same desktop payload, confirm Settings is translated and English dialogue uses the EN face (look for "font: EN face" in logs), compare line breaks at the game's logical resolution, test touch including letterboxing, gamepad hotplug and analog cursor, audio, pause/resume, saving/loading, and access to a physical removable card. No full runtime validation or proprietary game assets are included in this branch.

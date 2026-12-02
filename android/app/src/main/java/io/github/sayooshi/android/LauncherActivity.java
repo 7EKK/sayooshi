@@ -17,6 +17,9 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import java.io.File;
 import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -37,7 +40,7 @@ public final class LauncherActivity extends Activity {
         scroll.addView(content);
         setContentView(scroll);
         TextView intro = new TextView(this);
-        intro.setText("Sayooshi — select game storage\nPlace game.pak or data/ (or GameData/) in the selected folder. Saves and settings remain in its saves/ directory. No game assets are included.");
+        intro.setText("Sayooshi — select game storage\nPlace the web-built Sayonara.exe or game.pak (recommended), or data/ or GameData/ in the selected folder. Saves and settings remain in its saves/ directory. No game assets are included.");
         intro.setTextSize(18);
         content.addView(intro);
         choices = new LinearLayout(this);
@@ -45,7 +48,7 @@ public final class LauncherActivity extends Activity {
         content.addView(choices);
         path = new EditText(this);
         path.setSingleLine(true);
-        path.setHint("Absolute game storage folder");
+        path.setHint("Absolute game folder or SAYOPAK file");
         selected = state != null ? state.getString("path", "") :
             getPreferences(MODE_PRIVATE).getString("root", "");
         path.setText(selected);
@@ -129,9 +132,25 @@ public final class LauncherActivity extends Activity {
         }
     }
 
+    // The native engine validates the full header, table and offsets. This cheap check
+    // only prevents choosing a plain Windows executable with no appended game data.
+    static boolean hasPayload(File file) {
+        if (!file.isFile() || !file.canRead() || file.length() < 64) return false;
+        try (RandomAccessFile in = new RandomAccessFile(file, "r")) {
+            byte[] magic = new byte[8];
+            in.seek(in.length() - magic.length);
+            in.readFully(magic);
+            return Arrays.equals(magic, "SAYOPAK1".getBytes(StandardCharsets.US_ASCII));
+        } catch (IOException | SecurityException e) {
+            return false;
+        }
+    }
+
     private File findData(File root) {
         File pak = new File(root, "game.pak");
-        if (pak.isFile() && pak.canRead()) return pak;
+        if (hasPayload(pak)) return pak;
+        File exe = new File(root, "Sayonara.exe");
+        if (hasPayload(exe)) return exe;
         for (String name : new String[]{"data", "GameData"}) {
             File candidate = new File(root, name);
             if (candidate.isDirectory() && candidate.canRead()) return candidate;
@@ -141,18 +160,19 @@ public final class LauncherActivity extends Activity {
 
     private void launchGame() {
         File root = new File(path.getText().toString().trim());
-        if (!root.isAbsolute() || !root.isDirectory()) {
-            status.setText("Choose an existing absolute directory on mounted storage.");
+        if (!root.isAbsolute() || (!root.isDirectory() && !root.isFile())) {
+            status.setText("Choose an existing absolute folder or SAYOPAK file on mounted storage.");
             return;
         }
         try {
             root = root.getCanonicalFile();
-            File data = findData(root);
+            File data = root.isFile() ? (hasPayload(root) ? root : null) : findData(root);
             if (data == null) {
-                status.setText("No readable game.pak, data/, or GameData/ in " + root);
+                status.setText("No readable SAYOPAK (game.pak or web-built Sayonara.exe), data/, or GameData/ at " + root);
                 return;
             }
-            File saves = new File(root, "saves");
+            File saveRoot = root.isFile() ? root.getParentFile() : root;
+            File saves = new File(saveRoot, "saves");
             if (!saves.isDirectory() && !saves.mkdirs()) throw new IOException("Cannot create saves directory");
             // Verify a real write, not just File.canWrite(), before starting SDL.
             File probe = File.createTempFile("sayooshi-", ".tmp", saves);

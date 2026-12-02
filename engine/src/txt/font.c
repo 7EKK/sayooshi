@@ -229,6 +229,9 @@ bool font_init(const char *ttf_path)
     face_free(FONT_EN);
     bool ja = load_ja_face(ttf_path);
     bool en = fs_exists(EN_FONT_PATH) && try_load_fs(FONT_EN, EN_FONT_PATH);
+    /* A flat installation of the original patch may keep its custom face next to Scene.pck. */
+    if (!en && fs_has_language("en") && fs_exists("/en/sayooshieng-Regular.ttf"))
+        en = try_load_fs(FONT_EN, "/en/sayooshieng-Regular.ttf");
     if (!ja && en) log_msg(LOG_INFO, "font: no Japanese system font; the EN patch face draws the Japanese text too");
     if (!ja && !en) { log_msg(LOG_ERR, "font: no Japanese font found (use --font PATH)"); return false; }
     g_primary = ja ? FONT_JA : FONT_EN;

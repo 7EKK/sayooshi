@@ -304,7 +304,31 @@ static bool has_ci(const char *dir, const char *name)
     return n > 0;
 }
 
-/* Canonical prefix of a directory layer: "" for a data tree (ja/Scene.pck inside), else "ja/". */
+/* The web builder's English v1.1 Scene.pck is sometimes installed directly into GameData.
+ * Recognize that exact scene pack rather than treating ASCII dialogue as evidence of a language.
+ * Only inspect a file of the expected size; the CRC identifies the known patch, not arbitrary mods. */
+static bool flat_english_scene(const char *root)
+{
+    int n = 0;
+    char **names = SDL_GlobDirectory(root, "Scene.pck", SDL_GLOB_CASEINSENSITIVE, &n);
+    bool en = false;
+    if (names && n == 1) {
+        SB_ON_STACK(path, FS_SELF_MAX);
+        SDL_PathInfo info;
+        if (sb_fmt(&path, "%s/%s", root, names[0]) &&
+            SDL_GetPathInfo(sb_cstr(&path), &info) && info.type == SDL_PATHTYPE_FILE &&
+            info.size == 2191392) {
+            size_t size = 0;
+            void *data = SDL_LoadFile(sb_cstr(&path), &size);
+            en = data && size == 2191392 && hash_crc32(0, data, size) == 0x030f6e9bu;
+            SDL_free(data);
+        }
+    }
+    SDL_free((void *)names);
+    return en;
+}
+
+/* Canonical prefix: bilingual or single-language data tree, known flat EN v1.1, otherwise original JA. */
 static const char *dir_prefix(const char *root)
 {
     Scratch s = mem_scratch_begin(NULL);
@@ -313,14 +337,24 @@ static const char *dir_prefix(const char *root)
     StrBuf b;
     sb_init(&b, ja, need);
     (void)sb_fmt(&b, "%s/ja", root);
-    const char *pre = plat_path_is_dir(ja) && has_ci(ja, "Scene.pck") ? "" : "ja/";
+    bool tree = plat_path_is_dir(ja) && has_ci(ja, "Scene.pck");
+    if (!tree) {
+        sb_init(&b, ja, need);
+        (void)sb_fmt(&b, "%s/en", root);
+        tree = plat_path_is_dir(ja) && has_ci(ja, "Scene.pck");
+    }
     mem_scratch_end(&s);
-    return pre;
+    if (tree) return "";
+    if (flat_english_scene(root)) {
+        log_msg(LOG_INFO, "fs: recognized flat English v1.1 Scene.pck; mounting as en");
+        return "en/";
+    }
+    return "ja/";
 }
 
 static bool mount_dir_files(const char *root, const char *pre)
 {
-    int layer = add_layer(LAYER_DIR, root, *pre ? "dir(ja)" : "dir");
+    int layer = add_layer(LAYER_DIR, root, !*pre ? "dir" : !strcmp(pre, "en/") ? "dir(en)" : "dir(ja)");
     if (layer < 0) return false;
     EnumCtx ctx = { pre, 0, layer, 0, false };
     if (!SDL_EnumerateDirectory(root, enum_cb, &ctx) && !ctx.failed)
@@ -803,10 +837,11 @@ static bool discover_near_exe(void)
         const char *path = sb_cstr(&p);
         bool mounted = i == 0 ? plat_path_is_file(path) && fs_mount_archive(path, NULL)
                               : plat_path_is_dir(path) && fs_mount_dir(path, NULL);
-        if (mounted && fs_has_language(FS_LANG_BASE)) return true;
+        if (mounted && (fs_has_language(FS_LANG_BASE) || fs_has_language("en"))) return true;
         index_reset();
     }
-    if (plat_path_is_dir("build/data") && fs_mount_dir("build/data", NULL) && fs_has_language(FS_LANG_BASE))
+    if (plat_path_is_dir("build/data") && fs_mount_dir("build/data", NULL) &&
+        (fs_has_language(FS_LANG_BASE) || fs_has_language("en")))
         return true;
     index_reset();
     return false;
@@ -820,11 +855,11 @@ bool fs_discover(const char *explicit_source)
         found = mount_source(explicit_source);
         if (!found) log_msg(LOG_ERR, "fs: no game data in %s", explicit_source);
     } else {
-        found = fs_mount_archive(NULL, NULL) && fs_has_language(FS_LANG_BASE);   /* (2) payload in the executable */
+        found = fs_mount_archive(NULL, NULL) && (fs_has_language(FS_LANG_BASE) || fs_has_language("en"));   /* (2) payload in the executable */
         if (!found) { index_reset(); found = discover_near_exe(); }
     }
     if (found)
-        log_msg(LOG_INFO, "fs: game data: %s (%d files; languages: ja%s)", fs_describe(), g_fs.nindex,
-                fs_has_language("en") ? ", en" : "");
+        log_msg(LOG_INFO, "fs: game data: %s (%d files; languages:%s%s)", fs_describe(), g_fs.nindex,
+                fs_has_language("ja") ? " ja" : "", fs_has_language("en") ? " en" : "");
     return found;
 }
